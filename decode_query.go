@@ -9,10 +9,9 @@ import (
 )
 
 type queryResult struct {
-	query       string
-	key         string
-	values      []interface{}
-	hasAsterisk bool
+	query  string
+	key    string
+	values []interface{}
 }
 
 func (q *queryResult) nextKey() {
@@ -29,6 +28,10 @@ func (q *queryResult) nextKey() {
 // Query extracts data specified by the query from the msgpack stream skipping
 // any other data. Query consists of map keys and array indexes separated with dot,
 // e.g. key1.0.key2.
+//
+// Query consumes exactly one complete top-level value: the remaining elements of
+// the top-level container (and of any container inside it) are skipped, so the
+// next call to Decode reads the value that follows the queried one.
 func (d *Decoder) Query(query string) ([]interface{}, error) {
 	res := queryResult{
 		query: query,
@@ -85,10 +88,9 @@ func (d *Decoder) queryMapKey(q *queryResult) error {
 			if err := d.query(q); err != nil {
 				return err
 			}
-			if q.hasAsterisk {
-				return d.skipNext((n - i - 1) * 2)
-			}
-			return nil
+			// Consume the rest of the map so that the stream is left
+			// positioned right after the top-level value.
+			return d.skipNext((n - i - 1) * 2)
 		}
 
 		if err := d.Skip(); err != nil {
@@ -109,8 +111,6 @@ func (d *Decoder) queryArrayIndex(q *queryResult) error {
 	}
 
 	if q.key == "*" {
-		q.hasAsterisk = true
-
 		query := q.query
 		for i := 0; i < n; i++ {
 			q.query = query
@@ -118,8 +118,6 @@ func (d *Decoder) queryArrayIndex(q *queryResult) error {
 				return err
 			}
 		}
-
-		q.hasAsterisk = false
 		return nil
 	}
 
@@ -133,10 +131,9 @@ func (d *Decoder) queryArrayIndex(q *queryResult) error {
 			if err := d.query(q); err != nil {
 				return err
 			}
-			if q.hasAsterisk {
-				return d.skipNext(n - i - 1)
-			}
-			return nil
+			// Consume the rest of the array; every element queried above
+			// has already been consumed in full by d.query.
+			return d.skipNext(n - i - 1)
 		}
 
 		if err := d.Skip(); err != nil {
