@@ -3,6 +3,7 @@ package msgpack_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"reflect"
@@ -552,4 +553,112 @@ func TestPtrValueDecode(t *testing.T) {
 	require.Nil(t, err)
 	require.NotNil(t, foo.Bar)
 	require.Equal(t, *foo.Bar, bar2)
+}
+
+func TestDecodeMapIntKeysIntoInterface(t *testing.T) {
+	in := map[int]string{1: "hello"}
+	b, err := msgpack.Marshal(in)
+	require.Nil(t, err)
+	require.Equal(t, "8101a568656c6c6f", hex.EncodeToString(b))
+
+	var out interface{}
+	err = msgpack.Unmarshal(b, &out)
+	require.Nil(t, err)
+	require.Equal(t, map[interface{}]interface{}{int8(1): "hello"}, out)
+}
+
+func TestDecodeMapMixedKeysIntoInterface(t *testing.T) {
+	b, err := msgpack.Marshal(map[interface{}]interface{}{
+		1:     "one",
+		"two": 2,
+		true:  "yes",
+	})
+	require.Nil(t, err)
+
+	var out interface{}
+	err = msgpack.Unmarshal(b, &out)
+	require.Nil(t, err)
+	require.Equal(t, map[interface{}]interface{}{
+		int8(1): "one",
+		"two":   int8(2),
+		true:    "yes",
+	}, out)
+}
+
+func TestDecodeMapStringKeysIntoInterface(t *testing.T) {
+	b, err := msgpack.Marshal(map[string]interface{}{
+		"foo":   "bar",
+		"hello": map[string]interface{}{"foo": "bar"},
+	})
+	require.Nil(t, err)
+
+	var out interface{}
+	err = msgpack.Unmarshal(b, &out)
+	require.Nil(t, err)
+	require.Equal(t, map[string]interface{}{
+		"foo":   "bar",
+		"hello": map[string]interface{}{"foo": "bar"},
+	}, out)
+}
+
+func TestDecodeNestedMapIntKeysIntoInterface(t *testing.T) {
+	in := map[int]map[int]interface{}{
+		1: {2: map[string]interface{}{"hello": "world"}},
+		2: {3: []interface{}{int8(1), "two"}},
+	}
+	b, err := msgpack.Marshal(in)
+	require.Nil(t, err)
+
+	var out interface{}
+	err = msgpack.Unmarshal(b, &out)
+	require.Nil(t, err)
+	require.Equal(t, map[interface{}]interface{}{
+		int8(1): map[interface{}]interface{}{
+			int8(2): map[string]interface{}{"hello": "world"},
+		},
+		int8(2): map[interface{}]interface{}{
+			int8(3): []interface{}{int8(1), "two"},
+		},
+	}, out)
+}
+
+func TestDecodeMapIntKeysStreaming(t *testing.T) {
+	var buf bytes.Buffer
+	enc := msgpack.NewEncoder(&buf)
+	require.Nil(t, enc.Encode(map[int]string{1: "hello"}))
+	require.Nil(t, enc.Encode(map[int]int{2: 3}))
+	require.Nil(t, enc.Encode("tail"))
+
+	dec := msgpack.NewDecoder(&buf)
+
+	var first interface{}
+	require.Nil(t, dec.Decode(&first))
+	require.Equal(t, map[interface{}]interface{}{int8(1): "hello"}, first)
+
+	var second interface{}
+	require.Nil(t, dec.Decode(&second))
+	require.Equal(t, map[interface{}]interface{}{int8(2): int8(3)}, second)
+
+	var tail string
+	require.Nil(t, dec.Decode(&tail))
+	require.Equal(t, "tail", tail)
+}
+
+func TestDecodeMapSliceKeyIntoInterface(t *testing.T) {
+	data := []byte{0x81, 0x91, 0x01, 0xa5, 'h', 'e', 'l', 'l', 'o'}
+
+	var out interface{}
+	err := msgpack.Unmarshal(data, &out)
+	require.EqualError(t, err, "msgpack: unsupported map key: []interface {}")
+
+	data = []byte{0x81, 0x81, 0xa1, 'x', 0xc3, 0xc3}
+	err = msgpack.Unmarshal(data, &out)
+	require.EqualError(t, err, "msgpack: unsupported map key: map[string]interface {}")
+}
+
+func TestDecodeMapIntKeysTypedStillWorks(t *testing.T) {
+	var out map[int]string
+	err := msgpack.Unmarshal([]byte{0x81, 0x01, 0xa5, 'h', 'e', 'l', 'l', 'o'}, &out)
+	require.Nil(t, err)
+	require.Equal(t, map[int]string{1: "hello"}, out)
 }

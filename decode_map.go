@@ -52,7 +52,76 @@ func (d *Decoder) decodeMapDefault() (interface{}, error) {
 	if d.mapDecoder != nil {
 		return d.mapDecoder(d)
 	}
-	return d.DecodeMap()
+
+	n, err := d.DecodeMapLen()
+	if err != nil {
+		return nil, err
+	}
+	if n == -1 {
+		return nil, nil
+	}
+	if n == 0 {
+		return make(map[string]interface{}), nil
+	}
+
+	ln := n
+	if d.flags&disableAllocLimitFlag == 0 {
+		ln = min(ln, maxMapSize)
+	}
+
+	// Maps with string keys keep the historical map[string]interface{}
+	// representation. As soon as a key of another type is seen, the map is
+	// converted to map[interface{}]interface{} so that the key's type is
+	// preserved and maps with mixed key types can be decoded.
+	m := make(map[string]interface{}, ln)
+	var untyped map[interface{}]interface{}
+
+	for i := 0; i < n; i++ {
+		mk, err := d.decodeInterfaceCond()
+		if err != nil {
+			return nil, err
+		}
+		if err := checkMapKey(mk); err != nil {
+			return nil, err
+		}
+
+		mv, err := d.decodeInterfaceCond()
+		if err != nil {
+			return nil, err
+		}
+
+		if untyped != nil {
+			untyped[mk] = mv
+			continue
+		}
+
+		if str, ok := mk.(string); ok {
+			m[str] = mv
+			continue
+		}
+
+		untyped = make(map[interface{}]interface{}, ln)
+		for k, v := range m {
+			untyped[k] = v
+		}
+		untyped[mk] = mv
+	}
+
+	if untyped != nil {
+		return untyped, nil
+	}
+	return m, nil
+}
+
+// checkMapKey returns an error if the decoded value can't be used as a
+// Go map key. Values such as slices and maps are not comparable and
+// would panic when inserted into a map[interface{}]interface{}.
+func checkMapKey(key interface{}) error {
+	typ := reflect.TypeOf(key)
+	if typ != nil && !typ.Comparable() {
+		return fmt.Errorf("msgpack: unsupported map key: %s", typ)
+	}
+	return nil
 }
 
 // DecodeMapLen decodes map length. Length is -1 when map is nil.
@@ -191,6 +260,9 @@ func (d *Decoder) DecodeUntypedMap() (map[interface{}]interface{}, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := checkMapKey(mk); err != nil {
+			return nil, err
+		}
 
 		mv, err := d.decodeInterfaceCond()
 		if err != nil {
@@ -225,10 +297,16 @@ func (d *Decoder) DecodeTypedMap() (interface{}, error) {
 	}
 
 	keyType := reflect.TypeOf(key)
-	valueType := reflect.TypeOf(value)
+	if err := checkMapKey(key); err != nil {
+		return nil, err
+	}
+	if key == nil {
+		keyType = interfaceType
+	}
 
-	if !keyType.Comparable() {
-		return nil, fmt.Errorf("msgpack: unsupported map key: %s", keyType.String())
+	valueType := reflect.TypeOf(value)
+	if value == nil {
+		valueType = interfaceType
 	}
 
 	mapType := reflect.MapOf(keyType, valueType)
