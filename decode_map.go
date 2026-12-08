@@ -33,6 +33,10 @@ func decodeMapValue(d *Decoder, v reflect.Value) error {
 		v.Set(reflect.Zero(typ))
 		return nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
 
 	if v.IsNil() {
 		ln := n
@@ -107,6 +111,10 @@ func (d *Decoder) decodeMapStringStringPtr(ptr *map[string]string) error {
 		*ptr = nil
 		return nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
 
 	m := *ptr
 	if m == nil {
@@ -156,6 +164,10 @@ func (d *Decoder) DecodeMap() (map[string]interface{}, error) {
 	if n == -1 {
 		return nil, nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return nil, err
+	}
+	defer d.leaveContainer()
 
 	m := make(map[string]interface{}, n)
 
@@ -183,6 +195,10 @@ func (d *Decoder) DecodeUntypedMap() (map[interface{}]interface{}, error) {
 	if n == -1 {
 		return nil, nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return nil, err
+	}
+	defer d.leaveContainer()
 
 	m := make(map[interface{}]interface{}, n)
 
@@ -213,6 +229,10 @@ func (d *Decoder) DecodeTypedMap() (interface{}, error) {
 	if n <= 0 {
 		return nil, nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return nil, err
+	}
+	defer d.leaveContainer()
 
 	key, err := d.decodeInterfaceCond()
 	if err != nil {
@@ -277,6 +297,13 @@ func (d *Decoder) skipMap(c byte) error {
 	if err != nil {
 		return err
 	}
+	if n == -1 {
+		return nil
+	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
 	for i := 0; i < n; i++ {
 		if err := d.Skip(); err != nil {
 			return err
@@ -296,6 +323,12 @@ func decodeStructValue(d *Decoder, v reflect.Value) error {
 
 	n, err := d.mapLen(c)
 	if err == nil {
+		if n != -1 {
+			if err := d.enterContainer(); err != nil {
+				return err
+			}
+			defer d.leaveContainer()
+		}
 		return d.decodeStruct(v, n)
 	}
 
@@ -309,6 +342,10 @@ func decodeStructValue(d *Decoder, v reflect.Value) error {
 		v.Set(reflect.Zero(v.Type()))
 		return nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
 
 	fields := structs.Fields(v.Type(), d.structTag)
 	if n != len(fields.List) {

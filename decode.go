@@ -19,6 +19,11 @@ const (
 	maxMapSize      = 1e6     // 1m elements
 )
 
+// ErrDepthLimitExceeded is returned by Decode, Skip, and Query when the
+// MessagePack data contains more nested arrays and maps than the depth limit
+// configured with Decoder.SetMaxDepth allows.
+var ErrDepthLimitExceeded = errors.New("msgpack: exceeded max depth")
+
 const (
 	looseInterfaceDecodingFlag uint32 = 1 << iota
 	disallowUnknownFieldsFlag
@@ -74,6 +79,11 @@ type Decoder struct {
 	rec        []byte
 	dict       []string
 	flags      uint32
+
+	// depth is the current number of open arrays and maps. maxDepth limits
+	// the combined array/map nesting; zero means the limit is disabled.
+	depth    int
+	maxDepth int
 }
 
 // NewDecoder returns a new decoder that reads from r.
@@ -98,7 +108,41 @@ func (d *Decoder) ResetDict(r io.Reader, dict []string) {
 	d.ResetReader(r)
 	d.flags = 0
 	d.structTag = ""
+	d.depth = 0
 	d.dict = dict
+}
+
+// SetMaxDepth limits the combined nesting depth of arrays and maps that the
+// decoder accepts. Every array or map in the input counts as one level, so a
+// value with n nested containers requires a limit of at least n. A limit of
+// zero (the default) disables the check and preserves the historical
+// unlimited behavior. The limit applies to Decode, Skip, and Query and is
+// retained across Reset.
+//
+// A negative limit is rejected with an error and leaves the decoder unchanged.
+func (d *Decoder) SetMaxDepth(n int) error {
+	if n < 0 {
+		return fmt.Errorf("msgpack: invalid max depth %d", n)
+	}
+	d.maxDepth = n
+	return nil
+}
+
+// enterContainer is called when an array or map header has been decoded. It
+// returns ErrDepthLimitExceeded when the new nesting level would exceed the
+// configured maxDepth. leaveContainer must be called once for every successful
+// enterContainer, including on subsequent decode errors.
+func (d *Decoder) enterContainer() error {
+	d.depth++
+	if d.maxDepth > 0 && d.depth > d.maxDepth {
+		d.depth--
+		return ErrDepthLimitExceeded
+	}
+	return nil
+}
+
+func (d *Decoder) leaveContainer() {
+	d.depth--
 }
 
 func (d *Decoder) WithDict(dict []string, fn func(*Decoder) error) error {

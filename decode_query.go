@@ -74,6 +74,10 @@ func (d *Decoder) queryMapKey(q *queryResult) error {
 	if n == -1 {
 		return nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
 
 	for i := 0; i < n; i++ {
 		key, err := d.decodeStringTemp()
@@ -107,6 +111,10 @@ func (d *Decoder) queryArrayIndex(q *queryResult) error {
 	if n == -1 {
 		return nil
 	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
 
 	if q.key == "*" {
 		q.hasAsterisk = true
