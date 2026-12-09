@@ -128,7 +128,7 @@ func ptrValueDecoder(typ reflect.Type) decoderFunc {
 	return func(d *Decoder, v reflect.Value) error {
 		if d.hasNilCode() {
 			if !v.IsNil() {
-				v.Set(d.newValue(typ))
+				v.Set(reflect.Zero(v.Type()))
 			}
 			return d.DecodeNil()
 		}
@@ -182,7 +182,21 @@ func decodeInterfaceValue(d *Decoder, v reflect.Value) error {
 	if v.IsNil() {
 		return d.interfaceValue(v)
 	}
-	return d.DecodeValue(v.Elem())
+
+	// The value stored in an interface is not addressable, so it can not be
+	// decoded in place (SetString and friends would panic). Decode into a
+	// settable copy that keeps the concrete type and store it back. For
+	// pointers and reference types the copy still refers to the same
+	// underlying value, so decoding remains in-place.
+	elem := v.Elem()
+	vv := d.newValue(elem.Type()).Elem()
+	vv.Set(elem)
+	if err := d.DecodeValue(vv); err != nil {
+		return err
+	}
+	v.Set(vv)
+
+	return nil
 }
 
 func (d *Decoder) interfaceValue(v reflect.Value) error {
