@@ -24,6 +24,10 @@
 - [CustomEncoder]/[CustomDecoder] interfaces for custom encoding.
 - [Extensions](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#example-RegisterExt) to encode
   type information.
+- Unknown extension passthrough with
+  [Decoder.UseUnknownExtPassthrough](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Decoder.UseUnknownExtPassthrough),
+  which delivers unregistered exts as `UnknownExt{ID, Payload}` values that encode back to the same
+  wire format.
 - Renaming fields via `msgpack:"my_field_name"` and alias via `msgpack:"alias:another_name"`.
 - Omitting individual empty fields via `msgpack:",omitempty"` tag or all
   [empty fields in a struct](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#example-Marshal-OmitEmpty).

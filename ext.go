@@ -251,6 +251,11 @@ func (d *Decoder) decodeInterfaceExt(c byte) (interface{}, error) {
 
 	info, ok := extTypes[extID]
 	if !ok {
+		// The header (including the ext ID byte) has already been consumed;
+		// unknownExtPayload only has to drain and capture the payload.
+		if d.flags&unknownExtPassthroughFlag != 0 {
+			return d.unknownExtPayload(extID, extLen)
+		}
 		return nil, fmt.Errorf("msgpack: unknown ext id=%d", extID)
 	}
 

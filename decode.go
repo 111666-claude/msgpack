@@ -24,6 +24,7 @@ const (
 	disallowUnknownFieldsFlag
 	usePreallocateValues
 	disableAllocLimitFlag
+	unknownExtPassthroughFlag
 )
 
 type bufReader interface {
@@ -66,14 +67,15 @@ func Unmarshal(data []byte, v interface{}) error {
 
 // A Decoder reads and decodes MessagePack values from an input stream.
 type Decoder struct {
-	r          io.Reader
-	s          io.ByteScanner
-	mapDecoder func(*Decoder) (interface{}, error)
-	structTag  string
-	buf        []byte
-	rec        []byte
-	dict       []string
-	flags      uint32
+	r                   io.Reader
+	s                   io.ByteScanner
+	mapDecoder          func(*Decoder) (interface{}, error)
+	structTag           string
+	buf                 []byte
+	rec                 []byte
+	dict                []string
+	flags               uint32
+	unknownExtSizeLimit int
 }
 
 // NewDecoder returns a new decoder that reads from r.
@@ -99,6 +101,7 @@ func (d *Decoder) ResetDict(r io.Reader, dict []string) {
 	d.flags = 0
 	d.structTag = ""
 	d.dict = dict
+	d.unknownExtSizeLimit = 0
 }
 
 func (d *Decoder) WithDict(dict []string, fn func(*Decoder) error) error {
