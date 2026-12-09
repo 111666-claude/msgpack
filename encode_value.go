@@ -96,7 +96,11 @@ func _getEncoder(typ reflect.Type) encoderFunc {
 		return ptrEncoderFunc(typ)
 	case reflect.Slice:
 		elem := typ.Elem()
-		if elem.Kind() == reflect.Uint8 {
+		// A named uint8 element type with a custom encoding interface must be
+		// encoded element-wise, matching how a single value of that type is
+		// encoded. Plain []byte (and aliases without custom interfaces) keeps
+		// the binary blob encoding.
+		if elem.Kind() == reflect.Uint8 && !implementsCustomEncoder(elem) {
 			return encodeByteSliceValue
 		}
 		if elem == stringType {

@@ -99,7 +99,10 @@ func _getDecoder(typ reflect.Type) decoderFunc {
 		return ptrValueDecoder(typ)
 	case reflect.Slice:
 		elem := typ.Elem()
-		if elem.Kind() == reflect.Uint8 {
+		// Match the encoder: a named uint8 element type with a custom decoding
+		// interface is decoded element-wise via that interface instead of being
+		// read as a raw binary blob.
+		if elem.Kind() == reflect.Uint8 && !implementsCustomDecoder(elem) {
 			return decodeBytesValue
 		}
 		if elem == stringType {

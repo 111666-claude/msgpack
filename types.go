@@ -32,6 +32,41 @@ var (
 	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 )
 
+// implementsCustomEncoder reports whether values of typ, or addressable values
+// of typ, provide a custom encoding interface. It mirrors the interface checks
+// performed for a single value in _getEncoder, so that a slice can encode its
+// elements element-wise instead of treating a named uint8 type as a raw byte
+// blob.
+func implementsCustomEncoder(typ reflect.Type) bool {
+	if typ.Implements(customEncoderType) ||
+		typ.Implements(marshalerType) ||
+		typ.Implements(binaryMarshalerType) ||
+		typ.Implements(textMarshalerType) {
+		return true
+	}
+	ptr := reflect.PtrTo(typ)
+	return ptr.Implements(customEncoderType) ||
+		ptr.Implements(marshalerType) ||
+		ptr.Implements(binaryMarshalerType) ||
+		ptr.Implements(textMarshalerType)
+}
+
+// implementsCustomDecoder is the decoding counterpart of
+// implementsCustomEncoder and mirrors the interface checks in _getDecoder.
+func implementsCustomDecoder(typ reflect.Type) bool {
+	if typ.Implements(customDecoderType) ||
+		typ.Implements(unmarshalerType) ||
+		typ.Implements(binaryUnmarshalerType) ||
+		typ.Implements(textUnmarshalerType) {
+		return true
+	}
+	ptr := reflect.PtrTo(typ)
+	return ptr.Implements(customDecoderType) ||
+		ptr.Implements(unmarshalerType) ||
+		ptr.Implements(binaryUnmarshalerType) ||
+		ptr.Implements(textUnmarshalerType)
+}
+
 type (
 	encoderFunc func(*Encoder, reflect.Value) error
 	decoderFunc func(*Decoder, reflect.Value) error
