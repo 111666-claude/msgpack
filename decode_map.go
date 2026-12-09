@@ -45,7 +45,23 @@ func decodeMapValue(d *Decoder, v reflect.Value) error {
 		return nil
 	}
 
-	return d.decodeTypedMapValue(v, n)
+	seen := d.newSeenKeys()
+	if seen != nil {
+		// Build into a fresh map so a duplicate key does not leave the
+		// destination half-populated.
+		ln := n
+		if d.flags&disableAllocLimitFlag == 0 {
+			ln = min(ln, maxMapSize)
+		}
+		m := reflect.MakeMapWithSize(typ, ln)
+		if err := d.decodeTypedMapValue(m, n, seen); err != nil {
+			return err
+		}
+		v.Set(m)
+		return nil
+	}
+
+	return d.decodeTypedMapValue(v, n, seen)
 }
 
 func (d *Decoder) decodeMapDefault() (interface{}, error) {
@@ -108,8 +124,9 @@ func (d *Decoder) decodeMapStringStringPtr(ptr *map[string]string) error {
 		return nil
 	}
 
+	strict := d.disallowDuplicateKeys()
 	m := *ptr
-	if m == nil {
+	if m == nil && !strict {
 		ln := size
 		if d.flags&disableAllocLimitFlag == 0 {
 			ln = min(size, maxMapSize)
@@ -118,18 +135,44 @@ func (d *Decoder) decodeMapStringStringPtr(ptr *map[string]string) error {
 		m = *ptr
 	}
 
+	// In strict mode decode into a temporary map so a duplicate key does not
+	// leave the destination half-updated; the decoded entries are merged into
+	// the destination only after the whole map has been validated, and a nil
+	// destination stays nil on failure.
+	seen := d.newSeenKeys()
+	dst := m
+	if strict {
+		ln := size
+		if d.flags&disableAllocLimitFlag == 0 {
+			ln = min(size, maxMapSize)
+		}
+		dst = make(map[string]string, ln)
+	}
+
 	for i := 0; i < size; i++ {
 		mk, err := d.DecodeString()
 		if err != nil {
+			return err
+		}
+		if err := d.checkDuplicateKey(seen, mk); err != nil {
 			return err
 		}
 		mv, err := d.DecodeString()
 		if err != nil {
 			return err
 		}
-		m[mk] = mv
+		dst[mk] = mv
 	}
 
+	if strict {
+		if m == nil {
+			*ptr = dst
+		} else {
+			for k, v := range dst {
+				m[k] = v
+			}
+		}
+	}
 	return nil
 }
 
@@ -159,9 +202,13 @@ func (d *Decoder) DecodeMap() (map[string]interface{}, error) {
 
 	m := make(map[string]interface{}, n)
 
+	seen := d.newSeenKeys()
 	for i := 0; i < n; i++ {
 		mk, err := d.DecodeString()
 		if err != nil {
+			return nil, err
+		}
+		if err := d.checkDuplicateKey(seen, mk); err != nil {
 			return nil, err
 		}
 		mv, err := d.decodeInterfaceCond()
@@ -186,9 +233,13 @@ func (d *Decoder) DecodeUntypedMap() (map[interface{}]interface{}, error) {
 
 	m := make(map[interface{}]interface{}, n)
 
+	seen := d.newSeenKeys()
 	for i := 0; i < n; i++ {
 		mk, err := d.decodeInterfaceCond()
 		if err != nil {
+			return nil, err
+		}
+		if err := d.checkDuplicateKey(seen, mk); err != nil {
 			return nil, err
 		}
 
@@ -239,17 +290,22 @@ func (d *Decoder) DecodeTypedMap() (interface{}, error) {
 	}
 
 	mapValue := reflect.MakeMapWithSize(mapType, ln)
+
+	seen := d.newSeenKeys()
+	if err := d.checkDuplicateKey(seen, key); err != nil {
+		return nil, err
+	}
 	mapValue.SetMapIndex(reflect.ValueOf(key), reflect.ValueOf(value))
 
 	n--
-	if err := d.decodeTypedMapValue(mapValue, n); err != nil {
+	if err := d.decodeTypedMapValue(mapValue, n, seen); err != nil {
 		return nil, err
 	}
 
 	return mapValue.Interface(), nil
 }
 
-func (d *Decoder) decodeTypedMapValue(v reflect.Value, n int) error {
+func (d *Decoder) decodeTypedMapValue(v reflect.Value, n int, seen map[interface{}]struct{}) error {
 	var (
 		typ       = v.Type()
 		keyType   = typ.Key()
@@ -258,6 +314,9 @@ func (d *Decoder) decodeTypedMapValue(v reflect.Value, n int) error {
 	for i := 0; i < n; i++ {
 		mk := d.newValue(keyType).Elem()
 		if err := d.DecodeValue(mk); err != nil {
+			return err
+		}
+		if err := d.checkDuplicateKey(seen, mk.Interface()); err != nil {
 			return err
 		}
 
@@ -331,6 +390,14 @@ func (d *Decoder) decodeStruct(v reflect.Value, n int) error {
 	}
 
 	fields := structs.Fields(v.Type(), d.structTag)
+	seen := d.newSeenKeys()
+	dst := v
+	if seen != nil {
+		// Decode into a copy so a duplicate key does not leave the struct
+		// half-populated.
+		dst = reflect.New(v.Type()).Elem()
+		dst.Set(v)
+	}
 	for i := 0; i < n; i++ {
 		name, err := d.decodeStringTemp()
 		if err != nil {
@@ -338,12 +405,28 @@ func (d *Decoder) decodeStruct(v reflect.Value, n int) error {
 		}
 
 		if f := fields.Map[name]; f != nil {
-			if err := f.DecodeValue(d, v); err != nil {
+			if seen != nil {
+				// Aliases may resolve to the same field under different
+				// names, so track the field as well.
+				if _, ok := seen[f]; ok {
+					return fmt.Errorf("msgpack: duplicate key %q", name)
+				}
+			}
+			if err := d.checkDuplicateKey(seen, name); err != nil {
+				return err
+			}
+			if seen != nil {
+				seen[f] = struct{}{}
+			}
+			if err := f.DecodeValue(d, dst); err != nil {
 				return err
 			}
 			continue
 		}
 
+		if err := d.checkDuplicateKey(seen, name); err != nil {
+			return err
+		}
 		if d.flags&disallowUnknownFieldsFlag != 0 {
 			return fmt.Errorf("msgpack: unknown field %q", name)
 		}
@@ -352,5 +435,8 @@ func (d *Decoder) decodeStruct(v reflect.Value, n int) error {
 		}
 	}
 
+	if seen != nil {
+		v.Set(dst)
+	}
 	return nil
 }

@@ -25,6 +25,9 @@
 - [Extensions](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#example-RegisterExt) to encode
   type information.
 - Renaming fields via `msgpack:"my_field_name"` and alias via `msgpack:"alias:another_name"`.
+- Optional rejection of duplicate keys with
+  [Decoder.DisallowDuplicateKeys](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Decoder.DisallowDuplicateKeys);
+  by default the last value wins.
 - Omitting individual empty fields via `msgpack:",omitempty"` tag or all
   [empty fields in a struct](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#example-Marshal-OmitEmpty).
 - [Map keys sorting](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.SetSortMapKeys).

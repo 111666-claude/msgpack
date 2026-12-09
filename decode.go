@@ -24,6 +24,7 @@ const (
 	disallowUnknownFieldsFlag
 	usePreallocateValues
 	disableAllocLimitFlag
+	disallowDuplicateKeysFlag
 )
 
 type bufReader interface {
@@ -155,6 +156,58 @@ func (d *Decoder) DisallowUnknownFields(on bool) {
 	} else {
 		d.flags &= ^disallowUnknownFieldsFlag
 	}
+}
+
+// DisallowDuplicateKeys causes the Decoder to return an error when the same
+// decoded key appears more than once in a single map or struct. Duplicate
+// detection is based on the decoded key identity, so different encodings of
+// the same key (for example fixstr and str8) are treated as equal.
+//
+// The check is scoped to one container: the same key may appear once in each
+// nested map or struct, and keys that already exist in the destination
+// map/struct are not reported as duplicates. By default duplicate keys are
+// accepted and the last value wins.
+func (d *Decoder) DisallowDuplicateKeys(on bool) {
+	if on {
+		d.flags |= disallowDuplicateKeysFlag
+	} else {
+		d.flags &= ^disallowDuplicateKeysFlag
+	}
+}
+
+func (d *Decoder) disallowDuplicateKeys() bool {
+	return d.flags&disallowDuplicateKeysFlag != 0
+}
+
+// newSeenKeys returns a set for tracking the keys decoded in one map or
+// struct, or nil when duplicate keys are allowed. No size hint is used because
+// the container length comes from the input and may be arbitrarily large.
+func (d *Decoder) newSeenKeys() map[interface{}]struct{} {
+	if !d.disallowDuplicateKeys() {
+		return nil
+	}
+	return make(map[interface{}]struct{})
+}
+
+// checkDuplicateKey records key in seen and returns an error when it was
+// already present in the current container. Keys that can't be used as Go map
+// keys (such as slices) are not tracked; such input fails later with the
+// usual unsupported-key error instead of panicking here.
+func (d *Decoder) checkDuplicateKey(seen map[interface{}]struct{}, key interface{}) error {
+	if seen == nil {
+		return nil
+	}
+	if typ := reflect.TypeOf(key); typ != nil && !typ.Comparable() {
+		return nil
+	}
+	if _, ok := seen[key]; ok {
+		if s, ok := key.(string); ok {
+			return fmt.Errorf("msgpack: duplicate key %q", s)
+		}
+		return fmt.Errorf("msgpack: duplicate key %v", key)
+	}
+	seen[key] = struct{}{}
+	return nil
 }
 
 // UseInternedStrings enables support for decoding interned strings.
