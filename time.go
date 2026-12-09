@@ -11,6 +11,10 @@ import (
 
 var timeExtID int8 = -1
 
+// maxTimeExtNsec is the largest valid nanosecond field in the MessagePack
+// timestamp extension (timestamp64 and timestamp96).
+const maxTimeExtNsec = 999_999_999
+
 func init() {
 	RegisterExtEncoder(timeExtID, time.Time{}, timeEncoder)
 	RegisterExtDecoder(timeExtID, time.Time{}, timeDecoder)
@@ -126,12 +130,21 @@ func (d *Decoder) DecodeTime() (time.Time, error) {
 }
 
 func (d *Decoder) decodeTime(extLen int) (time.Time, error) {
+	// Validate the length before reading so a bogus declared length can never
+	// drive an unbounded allocation.
+	switch extLen {
+	case 4, 8, 12:
+	default:
+		return time.Time{}, fmt.Errorf("msgpack: invalid time ext len=%d", extLen)
+	}
+
 	b, err := d.readN(extLen)
 	if err != nil {
+		// Truncated payloads are reported by the reader (e.g. io.ErrUnexpectedEOF).
 		return time.Time{}, err
 	}
 
-	switch len(b) {
+	switch extLen {
 	case 4:
 		sec := binary.BigEndian.Uint32(b)
 		return time.Unix(int64(sec), 0), nil
@@ -139,13 +152,18 @@ func (d *Decoder) decodeTime(extLen int) (time.Time, error) {
 		sec := binary.BigEndian.Uint64(b)
 		nsec := int64(sec >> 34)
 		sec &= 0x00000003ffffffff
+		if nsec > maxTimeExtNsec {
+			return time.Time{}, fmt.Errorf("msgpack: invalid time ext nanoseconds=%d", nsec)
+		}
 		return time.Unix(int64(sec), nsec), nil
 	case 12:
-		nsec := binary.BigEndian.Uint32(b)
+		nsec := int64(binary.BigEndian.Uint32(b))
 		sec := binary.BigEndian.Uint64(b[4:])
-		return time.Unix(int64(sec), int64(nsec)), nil
-	default:
-		err = fmt.Errorf("msgpack: invalid ext len=%d decoding time", extLen)
-		return time.Time{}, err
+		if nsec > maxTimeExtNsec {
+			return time.Time{}, fmt.Errorf("msgpack: invalid time ext nanoseconds=%d", nsec)
+		}
+		return time.Unix(int64(sec), nsec), nil
 	}
+
+	return time.Time{}, fmt.Errorf("msgpack: invalid time ext len=%d", extLen)
 }
