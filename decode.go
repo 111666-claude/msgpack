@@ -157,6 +157,33 @@ func (d *Decoder) DisallowUnknownFields(on bool) {
 	}
 }
 
+// UseStructFields enables explicit struct-field fidelity, the decoding
+// counterpart of Encoder.UseStructFields.
+//
+// By default a struct value that implements encoding.TextUnmarshaler (or
+// whose pointer receiver does) is decoded through UnmarshalText, so data
+// not represented by the text form (for example fields absent from the
+// MarshalText output) is not restored. When enabled, such struct values are
+// decoded from their exported fields using the regular struct decoding,
+// accepting both map- and array-encoded structs.
+//
+// The setting applies recursively to values of the same struct type nested
+// in slices, arrays, maps, pointers, and interface values. It only changes
+// the priority of the text conversion interface: values handled by an
+// explicit Register/RegisterExt decoder, CustomDecoder, Unmarshaler,
+// encoding.BinaryUnmarshaler, or an extension type keep their registered
+// behavior. The default (disabled) preserves the historical decoding and
+// interface priority.
+//
+// The flag is stored on the Decoder instance only and is reset by Reset.
+func (d *Decoder) UseStructFields(on bool) {
+	if on {
+		d.flags |= fieldFidelityFlag
+	} else {
+		d.flags &= ^fieldFidelityFlag
+	}
+}
+
 // UseInternedStrings enables support for decoding interned strings.
 func (d *Decoder) UseInternedStrings(on bool) {
 	if on {

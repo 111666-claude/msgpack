@@ -32,6 +32,14 @@
   [structs as arrays](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.UseArrayEncodedStructs)
   or
   [individual structs](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#example-Marshal-AsArray).
+- [Encoder.UseStructFields] with [Decoder.UseStructFields] is an explicit
+  field-fidelity mode for structs that implement the text conversion
+  interfaces (`encoding.TextMarshaler`/`TextUnmarshaler`) whose text form
+  only covers part of the fields: when enabled, such values round-trip by
+  their exported struct fields, including when nested in slices, maps,
+  pointers, and interfaces, while registered custom encoders and extensions
+  keep their behavior and the default format and interface priority are
+  unchanged.
 - [Encoder.SetCustomStructTag] with [Decoder.SetCustomStructTag] can turn msgpack into drop-in
   replacement for any tag.
 - Simple but very fast and efficient
@@ -43,6 +51,10 @@
   https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.SetCustomStructTag
 [decoder.setcustomstructtag]:
   https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Decoder.SetCustomStructTag
+[encoder.usestructfields]:
+  https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.UseStructFields
+[decoder.usestructfields]:
+  https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Decoder.UseStructFields
 
 ## Installation
 

@@ -17,6 +17,11 @@ const (
 	useCompactFloatsFlag
 	useInternedStringsFlag
 	omitEmptyFlag
+	// fieldFidelityFlag routes struct values that implement the text
+	// conversion interfaces through their exported fields instead of the
+	// (possibly partial) encoding.TextMarshaler representation. It is shared
+	// with Decoder, whose flags field is independent.
+	fieldFidelityFlag
 )
 
 type writer interface {
@@ -164,6 +169,34 @@ func (e *Encoder) UseArrayEncodedStructs(on bool) {
 		e.flags |= arrayEncodedStructsFlag
 	} else {
 		e.flags &= ^arrayEncodedStructsFlag
+	}
+}
+
+// UseStructFields enables explicit struct-field fidelity.
+//
+// By default a struct value that implements encoding.TextMarshaler (or whose
+// pointer receiver does) is encoded through MarshalText, even when the text
+// representation only covers part of the struct's fields; the remaining
+// fields are then lost on round-trip. When enabled, such struct values are
+// encoded from their exported fields using the regular struct encoding
+// (msgpack maps, or arrays when UseArrayEncodedStructs is also set), so all
+// exported fields survive the round-trip.
+//
+// The setting applies recursively to values of the same struct type nested
+// in slices, arrays, maps, pointers, and interface values. It only changes
+// the priority of the text conversion interface: values handled by an
+// explicit Register/RegisterExt encoder, CustomEncoder, Marshaler,
+// encoding.BinaryMarshaler, or an extension type keep their registered
+// behavior. The default (disabled) preserves the historical encoding and
+// interface priority.
+//
+// The flag is stored on the Encoder instance only and is reset by Reset.
+// Pair it with Decoder.UseStructFields for a matching round-trip.
+func (e *Encoder) UseStructFields(on bool) {
+	if on {
+		e.flags |= fieldFidelityFlag
+	} else {
+		e.flags &= ^fieldFidelityFlag
 	}
 }
 

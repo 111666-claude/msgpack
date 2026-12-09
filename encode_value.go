@@ -233,6 +233,12 @@ func marshalBinaryValue(e *Encoder, v reflect.Value) error {
 //------------------------------------------------------------------------------
 
 func marshalTextValueAddr(e *Encoder, v reflect.Value) error {
+	if e.flags&fieldFidelityFlag != 0 && v.Kind() == reflect.Struct {
+		// Field-fidelity mode reads exported fields directly, so the value
+		// does not need to be addressable (unlike the pointer-receiver
+		// MarshalText path below).
+		return encodeStructValue(e, v)
+	}
 	if !v.CanAddr() {
 		return fmt.Errorf("msgpack: Encode(non-addressable %T)", v.Interface())
 	}
@@ -240,6 +246,12 @@ func marshalTextValueAddr(e *Encoder, v reflect.Value) error {
 }
 
 func marshalTextValue(e *Encoder, v reflect.Value) error {
+	if e.flags&fieldFidelityFlag != 0 {
+		if sv, ok := fidelityStructTarget(v); ok {
+			return encodeStructValue(e, sv)
+		}
+	}
+
 	if nilable(v.Kind()) && v.IsNil() {
 		return e.EncodeNil()
 	}

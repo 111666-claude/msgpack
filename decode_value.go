@@ -241,6 +241,12 @@ func unmarshalBinaryValue(d *Decoder, v reflect.Value) error {
 }
 
 func unmarshalTextValue(d *Decoder, v reflect.Value) error {
+	if d.flags&fieldFidelityFlag != 0 {
+		if sv, ok := fidelityStructTarget(v); ok {
+			return decodeStructValue(d, sv)
+		}
+	}
+
 	data, err := d.DecodeBytes()
 	if err != nil {
 		return err
