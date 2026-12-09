@@ -447,6 +447,321 @@ func TestSetOmitEmpty(t *testing.T) {
 	require.Contains(t, buf.Bytes(), byte('Y'))
 }
 
+type omitEmptyByValueSample struct {
+	A any  `msgpack:"a,omitempty"`
+	B *any `msgpack:"b,omitempty"`
+	C int  `msgpack:"c,omitempty"`
+}
+
+func marshalWith(t *testing.T, fn func(*msgpack.Encoder), v any) map[string]any {
+	var buf bytes.Buffer
+	enc := msgpack.NewEncoder(&buf)
+	if fn != nil {
+		fn(enc)
+	}
+	require.Nil(t, enc.Encode(v))
+
+	dec := msgpack.NewDecoder(&buf)
+	out, err := dec.DecodeMap()
+	require.Nil(t, err)
+	return out
+}
+
+func TestOmitEmptyByValueSample(t *testing.T) {
+	empty := any("")
+	sample := omitEmptyByValueSample{
+		A: empty,
+		B: &empty,
+		C: 0,
+	}
+
+	// Default behavior: the non-nil pointer is kept, so only "b" is emitted.
+	require.Equal(t,
+		map[string]any{"b": ""},
+		marshalWith(t, nil, sample),
+	)
+
+	// Value-based emptiness: both empty strings are omitted, while the
+	// zero scalar is kept, so only "c" is emitted.
+	require.Equal(t,
+		map[string]any{"c": int8(0)},
+		marshalWith(t, func(enc *msgpack.Encoder) {
+			enc.SetOmitEmptyByValue(true)
+		}, sample),
+	)
+
+	// Turning the option off restores the default bytes.
+	require.Equal(t,
+		map[string]any{"b": ""},
+		marshalWith(t, func(enc *msgpack.Encoder) {
+			enc.SetOmitEmptyByValue(true)
+			enc.SetOmitEmptyByValue(false)
+		}, sample),
+	)
+}
+
+func TestOmitEmptyByValueNilAndContainers(t *testing.T) {
+	type sample struct {
+		Nil    any            `msgpack:"nil,omitempty"`
+		PtrNil *any           `msgpack:"ptr_nil,omitempty"`
+		Slice  []string       `msgpack:"slice,omitempty"`
+		Array  [0]string      `msgpack:"array,omitempty"`
+		Map    map[string]int `msgpack:"map,omitempty"`
+		Bytes  []byte         `msgpack:"bytes,omitempty"`
+		Full   []int          `msgpack:"full,omitempty"`
+		False  bool           `msgpack:"false,omitempty"`
+		Zero   float64        `msgpack:"zero,omitempty"`
+	}
+
+	withMode := func(byValue bool) map[string]any {
+		v := sample{
+			Nil:    nil,
+			PtrNil: nil,
+			Slice:  []string{},
+			Array:  [0]string{},
+			Map:    map[string]int{},
+			Bytes:  []byte{},
+			Full:   []int{0},
+			False:  false,
+			Zero:   0,
+		}
+		return marshalWith(t, func(enc *msgpack.Encoder) {
+			if byValue {
+				enc.SetOmitEmptyByValue(true)
+			}
+		}, v)
+	}
+
+	// Value-based: nil and every empty container (including an empty byte
+	// slice and the zero-length fixed array) disappear; non-empty containers
+	// and zero scalars stay.
+	require.Equal(t,
+		map[string]any{
+			"full":  []any{int8(0)},
+			"false": false,
+			"zero":  float64(0),
+		},
+		withMode(true),
+	)
+
+	// Historical semantics: false and 0 are empty and are omitted, while
+	// the non-empty slice (even though its only element is zero) stays.
+	require.Equal(t,
+		map[string]any{
+			"full": []any{int8(0)},
+		},
+		withMode(false),
+	)
+}
+
+func TestOmitEmptyByValueNested(t *testing.T) {
+	type leaf struct {
+		S string `msgpack:"s,omitempty"`
+	}
+	type inner struct {
+		L   leaf  `msgpack:"l,omitempty"`
+		PL  *leaf `msgpack:"pl,omitempty"`
+		Any any   `msgpack:"any,omitempty"`
+	}
+	type outer struct {
+		In  inner  `msgpack:"in,omitempty"`
+		Pin *inner `msgpack:"pin,omitempty"`
+	}
+
+	withMode := func(byValue bool, v outer) map[string]any {
+		return marshalWith(t, func(enc *msgpack.Encoder) {
+			if byValue {
+				enc.SetOmitEmptyByValue(true)
+			}
+		}, v)
+	}
+
+	// Every leaf is an empty string/nil, so all branches are pruned through
+	// the non-nil pointer and interface wrappers.
+	emptyAny := any("")
+	v := outer{
+		In:  inner{L: leaf{S: ""}, PL: &leaf{S: ""}, Any: &emptyAny},
+		Pin: &inner{L: leaf{S: ""}, PL: &leaf{S: ""}, Any: &emptyAny},
+	}
+	require.Equal(t, map[string]any{}, withMode(true, v))
+	// Default mode keeps every non-nil wrapper regardless of its contents;
+	// the zero-value (non-pointer) leaf struct is still omitted as before.
+	require.Equal(t,
+		map[string]any{
+			"in":  map[string]any{"pl": map[string]any{}, "any": ""},
+			"pin": map[string]any{"pl": map[string]any{}, "any": ""},
+		},
+		withMode(false, v),
+	)
+
+	// Zero scalars inside a nested struct are non-empty and keep the whole
+	// branch; the sibling branches whose leaves are all empty stay pruned.
+	type scalarInner struct {
+		N int  `msgpack:"n,omitempty"`
+		F bool `msgpack:"f,omitempty"`
+	}
+	type scalarOuter struct {
+		In scalarInner `msgpack:"in,omitempty"`
+	}
+	require.Equal(t,
+		map[string]any{
+			"in": map[string]any{"n": int8(0), "f": false},
+		},
+		marshalWith(t, func(enc *msgpack.Encoder) {
+			enc.SetOmitEmptyByValue(true)
+		}, scalarOuter{}),
+	)
+}
+
+func TestOmitEmptyByValueComposesWithSetOmitEmpty(t *testing.T) {
+	type sample struct {
+		A any
+		B *any
+		C int
+	}
+	emptyAny := any("")
+	v := sample{
+		A: emptyAny,
+		B: &emptyAny,
+		C: 0,
+	}
+
+	// SetOmitEmpty applies to every field, but emptiness is still judged
+	// by encoded value when both options are enabled.
+	require.Equal(t,
+		map[string]any{"C": int8(0)},
+		marshalWith(t, func(enc *msgpack.Encoder) {
+			enc.SetOmitEmpty(true)
+			enc.SetOmitEmptyByValue(true)
+		}, v),
+	)
+}
+
+type countedCustomEncoder struct {
+	calls *int
+}
+
+func (c countedCustomEncoder) EncodeMsgpack(enc *msgpack.Encoder) error {
+	*c.calls++
+	return enc.EncodeString("custom")
+}
+
+func TestOmitEmptyByValueDoesNotInvokeCustomEncoder(t *testing.T) {
+	type sample struct {
+		V countedCustomEncoder `msgpack:"v,omitempty"`
+	}
+	calls := 0
+	v := sample{V: countedCustomEncoder{calls: &calls}}
+
+	out := marshalWith(t, func(enc *msgpack.Encoder) {
+		enc.SetOmitEmptyByValue(true)
+	}, v)
+
+	// The custom encoder is used for the actual encoding, not the
+	// emptiness check, so it runs exactly once and the field is kept.
+	require.Equal(t, 1, calls)
+	require.Equal(t, map[string]any{"v": "custom"}, out)
+}
+
+func TestOmitEmptyByValueInterfaceContainersAndExt(t *testing.T) {
+	type sample struct {
+		NilSlice  any       `msgpack:"nil_slice,omitempty"`
+		EmptyMap  any       `msgpack:"empty_map,omitempty"`
+		FullSlice any       `msgpack:"full_slice,omitempty"`
+		When      time.Time `msgpack:"when,omitempty"`
+		WhenIface any       `msgpack:"when_iface,omitempty"`
+	}
+
+	var nilSlice []string
+	v := sample{
+		NilSlice:  nilSlice,
+		EmptyMap:  map[string]int{},
+		FullSlice: []int{1},
+		When:      time.Time{},
+		WhenIface: time.Time{},
+	}
+
+	out := marshalWith(t, func(enc *msgpack.Encoder) {
+		enc.SetOmitEmptyByValue(true)
+	}, v)
+
+	// Nil and empty containers hidden behind an interface are pruned; the
+	// non-empty slice stays. time.Time is an extension type whose encoder is
+	// not invoked for the emptiness check, so it is retained even when zero.
+	require.Equal(t,
+		map[string]any{
+			"full_slice": []any{int8(1)},
+			"when":       time.Time{}.UTC(),
+			"when_iface": time.Time{}.UTC(),
+		},
+		out,
+	)
+}
+
+func TestOmitEmptyByValueDoesNotChangeEmittedBytes(t *testing.T) {
+	type sample struct {
+		A any  `msgpack:"a,omitempty"`
+		B *any `msgpack:"b,omitempty"`
+		C int  `msgpack:"c,omitempty"`
+		S string
+	}
+	empty := any("x")
+	v := sample{A: empty, B: &empty, C: 0, S: "kept"}
+
+	encode := func(byValue bool) []byte {
+		var buf bytes.Buffer
+		enc := msgpack.NewEncoder(&buf)
+		if byValue {
+			enc.SetOmitEmptyByValue(true)
+		}
+		require.Nil(t, enc.Encode(v))
+		return buf.Bytes()
+	}
+
+	// The mode changes only which fields are omitted: the field that is
+	// omitted by default ("c", a zero scalar) is additionally present in
+	// value mode, while the shared fields are emitted with identical bytes.
+	require.Equal(t,
+		[]byte{0x83, 0xa1, 0x61, 0xa1, 0x78, 0xa1, 0x62, 0xa1, 0x78, 0xa1, 0x53, 0xa4, 0x6b, 0x65, 0x70, 0x74},
+		encode(false),
+	)
+	require.Equal(t,
+		[]byte{0x84, 0xa1, 0x61, 0xa1, 0x78, 0xa1, 0x62, 0xa1, 0x78, 0xa1, 0x63, 0x00, 0xa1, 0x53, 0xa4, 0x6b, 0x65, 0x70, 0x74},
+		encode(true),
+	)
+
+	// With only non-empty values, the output is byte-identical in both modes.
+	nonEmpty := sample{A: any("a"), C: 1, S: "kept"}
+	var b0, b1 bytes.Buffer
+	enc0 := msgpack.NewEncoder(&b0)
+	enc1 := msgpack.NewEncoder(&b1)
+	enc1.SetOmitEmptyByValue(true)
+	require.Nil(t, enc0.Encode(nonEmpty))
+	require.Nil(t, enc1.Encode(nonEmpty))
+	require.Equal(t, b0.Bytes(), b1.Bytes())
+}
+
+func TestOmitEmptyByValueIsEncoderLocal(t *testing.T) {
+	type sample struct {
+		A any `msgpack:"a,omitempty"`
+		C int `msgpack:"c,omitempty"`
+	}
+	v := sample{A: "", C: 0}
+
+	var bufDefault, bufScoped bytes.Buffer
+	require.Nil(t, msgpack.NewEncoder(&bufDefault).Encode(v))
+
+	scoped := msgpack.NewEncoder(&bufScoped)
+	scoped.SetOmitEmptyByValue(true)
+	require.Nil(t, scoped.Encode(v))
+
+	// A fresh encoder still uses the default behavior.
+	var bufFresh bytes.Buffer
+	require.Nil(t, msgpack.NewEncoder(&bufFresh).Encode(v))
+	require.Equal(t, bufDefault.Bytes(), bufFresh.Bytes())
+	require.NotEqual(t, bufDefault.Bytes(), bufScoped.Bytes())
+}
+
 type NullInt struct {
 	Valid bool
 	Int   int

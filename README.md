@@ -27,6 +27,10 @@
 - Renaming fields via `msgpack:"my_field_name"` and alias via `msgpack:"alias:another_name"`.
 - Omitting individual empty fields via `msgpack:",omitempty"` tag or all
   [empty fields in a struct](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#example-Marshal-OmitEmpty).
+  [Encoder.SetOmitEmptyByValue][encoder.setomitemptybyvalue] optionally judges emptiness from the encoded
+  value, so empty strings/nil/empty containers are omitted even when hidden
+  behind interfaces or pointers while zero scalars such as `0` and `false`
+  are kept.
 - [Map keys sorting](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.SetSortMapKeys).
 - Encoding/decoding all
   [structs as arrays](https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.UseArrayEncodedStructs)
@@ -41,6 +45,8 @@
 [customdecoder]: https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#CustomDecoder
 [encoder.setcustomstructtag]:
   https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.SetCustomStructTag
+[encoder.setomitemptybyvalue]:
+  https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Encoder.SetOmitEmptyByValue
 [decoder.setcustomstructtag]:
   https://pkg.go.dev/github.com/vmihailenco/msgpack/v5#Decoder.SetCustomStructTag
 

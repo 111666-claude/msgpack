@@ -42,6 +42,11 @@ var (
 	typeDecMap sync.Map
 )
 
+// registeredEncoders holds types whose encoder was installed via Register or
+// RegisterExtEncoder, so value-based omit-empty can avoid guessing through
+// types whose real encoding is defined externally.
+var registeredEncoders sync.Map
+
 // Register registers encoder and decoder functions for a value.
 // This is low level API and in most cases you should prefer implementing
 // CustomEncoder/CustomDecoder or Marshaler/Unmarshaler interfaces.
@@ -49,6 +54,7 @@ func Register(value interface{}, enc encoderFunc, dec decoderFunc) {
 	typ := reflect.TypeOf(value)
 	if enc != nil {
 		typeEncMap.Store(typ, enc)
+		registeredEncoders.Store(typ, struct{}{})
 	}
 	if dec != nil {
 		typeDecMap.Store(typ, dec)
@@ -103,7 +109,25 @@ func (f *field) Omit(e *Encoder, strct reflect.Value) bool {
 		return true
 	}
 	forced := e.flags&omitEmptyFlag != 0
-	return (f.omitEmpty || forced) && e.isEmptyValue(v)
+	if !(f.omitEmpty || forced) {
+		return false
+	}
+	if e.flags&omitEmptyByValueFlag != 0 {
+		return e.isEmptyEncodedValue(v)
+	}
+	return e.isEmptyValue(v)
+}
+
+// omitByValue is the value-based counterpart of Omit. It does not consult
+// omitEmpty flags: when the Encoder uses value-based emptiness, struct
+// filtering applies the encoded-value rule to every field uniformly so
+// nested structs are judged by the same semantics as the fields holding them.
+func (f *field) omitByValue(e *Encoder, strct reflect.Value) bool {
+	v, ok := fieldByIndex(strct, f.index)
+	if !ok {
+		return true
+	}
+	return e.isEmptyEncodedValue(v)
 }
 
 func (f *field) EncodeValue(e *Encoder, strct reflect.Value) error {
@@ -154,6 +178,16 @@ func (fs *fields) warnIfFieldExists(name string) {
 }
 
 func (fs *fields) OmitEmpty(e *Encoder, strct reflect.Value) []*field {
+	if e.flags&omitEmptyByValueFlag != 0 {
+		fields := make([]*field, 0, len(fs.List))
+		for _, f := range fs.List {
+			if !f.omitByValue(e, strct) {
+				fields = append(fields, f)
+			}
+		}
+		return fields
+	}
+
 	forced := e.flags&omitEmptyFlag != 0
 	if !fs.hasOmitEmpty && !forced {
 		return fs.List
@@ -354,6 +388,78 @@ func (e *Encoder) isEmptyValue(v reflect.Value) bool {
 	default:
 		return false
 	}
+}
+
+// isEmptyEncodedValue reports whether v would be encoded as an empty msgpack
+// value: nil, an empty string, an empty array, or an empty map. Scalars such
+// as 0 or false are not considered empty. Interfaces and pointers are
+// unwrapped, and structs are empty only when every field that would be
+// emitted (after the struct's own omit-empty rules) is itself empty.
+//
+// The check never invokes custom encoders or marshalers; values whose
+// encoding is defined by such an encoder are treated as non-empty unless
+// they are nil.
+func (e *Encoder) isEmptyEncodedValue(v reflect.Value) bool {
+	// Unwrap interfaces, following the bytes that would actually be written.
+	for v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return true
+		}
+		v = v.Elem()
+	}
+
+	if nilable(v.Kind()) && v.IsNil() {
+		return true
+	}
+
+	if e.hasCustomEncoder(v) {
+		return false
+	}
+
+	switch v.Kind() {
+	case reflect.String:
+		return v.Len() == 0
+	case reflect.Array, reflect.Slice, reflect.Map:
+		return v.Len() == 0
+	case reflect.Ptr:
+		return e.isEmptyEncodedValue(v.Elem())
+	case reflect.Struct:
+		structFields := structs.Fields(v.Type(), e.structTag)
+		fields := structFields.OmitEmpty(e, v)
+		return len(fields) == 0
+	default:
+		// Numbers, bools, and other scalars are non-empty even when zero.
+		return false
+	}
+}
+
+// hasCustomEncoder reports whether v's encoder is provided by user code
+// (an interface implementation or a type registered via Register/RegisterExt).
+// Such values are not inspected structurally, and their encoders must not be
+// invoked merely to decide omit-emptiness.
+func (e *Encoder) hasCustomEncoder(v reflect.Value) bool {
+	typ := v.Type()
+
+	if typ.Implements(customEncoderType) ||
+		typ.Implements(marshalerType) ||
+		typ.Implements(binaryMarshalerType) ||
+		typ.Implements(textMarshalerType) {
+		return true
+	}
+	if typ.Kind() != reflect.Ptr {
+		ptr := reflect.PtrTo(typ)
+		if ptr.Implements(customEncoderType) ||
+			ptr.Implements(marshalerType) ||
+			ptr.Implements(binaryMarshalerType) ||
+			ptr.Implements(textMarshalerType) {
+			return true
+		}
+	}
+
+	if _, ok := registeredEncoders.Load(typ); ok {
+		return true
+	}
+	return false
 }
 
 func fieldByIndex(v reflect.Value, index []int) (_ reflect.Value, ok bool) {

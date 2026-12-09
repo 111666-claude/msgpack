@@ -17,6 +17,7 @@ const (
 	useCompactFloatsFlag
 	useInternedStringsFlag
 	omitEmptyFlag
+	omitEmptyByValueFlag
 )
 
 type writer interface {
@@ -155,6 +156,29 @@ func (e *Encoder) SetOmitEmpty(on bool) {
 		e.flags |= omitEmptyFlag
 	} else {
 		e.flags &= ^omitEmptyFlag
+	}
+}
+
+// SetOmitEmptyByValue switches the Encoder to value-based emptiness
+// semantics for fields that are omitted when empty (either because of the
+// "omitempty" tag or because SetOmitEmpty is enabled).
+//
+// When enabled, a field is omitted only when its value would be encoded as
+// nil, an empty string, an empty array, or an empty map. Non-empty scalars
+// such as 0 or false are kept. Interface and pointer values are unwrapped,
+// so the rule applies consistently to nested values. This changes the
+// emptiness check only; the emitted bytes of the fields that are kept are
+// unchanged, and custom encoders/marshalers are not invoked while deciding
+// whether a field is empty.
+//
+// The default (disabled) keeps the historical behavior, where emptiness is
+// determined from the Go value itself (e.g. a non-nil pointer is never empty
+// even when it points to an empty string).
+func (e *Encoder) SetOmitEmptyByValue(on bool) {
+	if on {
+		e.flags |= omitEmptyByValueFlag
+	} else {
+		e.flags &= ^omitEmptyByValueFlag
 	}
 }
 

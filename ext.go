@@ -50,6 +50,7 @@ func RegisterExtEncoder(
 	extEncoder := makeExtEncoder(extID, typ, encoder)
 	typeEncMap.Store(extID, typ)
 	typeEncMap.Store(typ, extEncoder)
+	registeredEncoders.Store(typ, struct{}{})
 	if typ.Kind() == reflect.Ptr {
 		typeEncMap.Store(typ.Elem(), makeExtEncoderAddr(extEncoder))
 	}
@@ -63,6 +64,7 @@ func unregisterExtEncoder(extID int8) {
 	typeEncMap.Delete(extID)
 	typ := t.(reflect.Type)
 	typeEncMap.Delete(typ)
+	registeredEncoders.Delete(typ)
 	if typ.Kind() == reflect.Ptr {
 		typeEncMap.Delete(typ.Elem())
 	}
